@@ -10,7 +10,8 @@ _发布日期：2026-10-12_
 
 - build: 依赖改为已发布版本，移除本地 replace
 
-## Unreleased
+## v0.1.1
+_发布日期：2026-12-30_
 
 - chore: 补 MIT LICENSE
-- build: 升级依赖到 go-storage/go-storage-lock v0.1.0
+
