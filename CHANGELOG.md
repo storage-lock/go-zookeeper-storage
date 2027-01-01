@@ -1,6 +1,7 @@
 # Changelog
 
-## Unreleased
+## v0.2.0
+_发布日期：2027-01-01_
 
 - feat: 实现 `storage.HealthCheckable`：用 `Exists(rootPath())` 探一次会话是否真的能读写；client 为 nil、查询出错、根路径不存在都报不健康。
 - test: `health_test.go` 覆盖健康 / ctx 取消 / Close 后 / 零值四条路径（无 ZK 时按环境跳过，不误报失败）。
