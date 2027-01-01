@@ -4,9 +4,11 @@ import (
 	"context"
 	storage_test_helper "github.com/storage-lock/go-storage-test-helper"
 	"github.com/stretchr/testify/assert"
+	"io"
 	"net"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 )
@@ -29,6 +31,10 @@ func TestMain(m *testing.M) {
 		"--name", "zookeeper-storage-test",
 		"confluentinc/cp-zookeeper:7.4.0",
 	)
+	// 让容器输出落到 os.Stderr（和进程同一条流），go test 会把 os.Exit 之前的
+	// 缓冲一股脑丢掉；不接 Stdout/Stderr 时 docker 侧的失败原因根本看不到。
+	cmd.Stdout = os.Stderr
+	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
 		// 无法启动 ZooKeeper，跳过测试
 		os.Exit(0)
@@ -40,9 +46,10 @@ func TestMain(m *testing.M) {
 		exec.Command("docker", "rm", "-f", "zookeeper-storage-test").Run()
 	}
 
-	// 等待 ZooKeeper 就绪：轮询端口而不是固定 sleep，
-	// 固定 sleep 在容器冷启动慢于 15s 时会让后续用例拿到连不上的连接并 panic。
-	if !waitPort("127.0.0.1:"+port, 60*time.Second) {
+	// 等待 ZooKeeper 就绪：用 4lw 的 ruok 命令轮询，而不是只看端口是否 listen。
+	// 容器端口在 ZK 进入 serving 之前就已经 listen，此时连上去会被 reset
+	// （表现为 "authentication failed: EOF"），必须等 ZK 自己回 imok 才算可用。
+	if !waitZooKeeperReady("127.0.0.1:"+port, 90*time.Second) {
 		zkCleanup()
 		os.Setenv(envName, "")
 		os.Exit(0) // 没起来就整体跳过，不把「环境不可用」算成语义失败
@@ -72,16 +79,36 @@ func TestZookeeperStorage(t *testing.T) {
 	storage_test_helper.TestStorage(t, s)
 }
 
-// waitPort 轮询到端口可连或超时，代替固定 sleep。
-func waitPort(addr string, timeout time.Duration) bool {
+// waitZooKeeperReady 用 ZooKeeper 的 4lw 命令 srvr 轮询，直到实例返回 Mode 或超时。
+// 只判断 TCP 可连是不够的：容器端口在 ZK serve 之前就已 listen，此时连接会被
+// reset，后面的用例会拿到一个立刻失效的会话。
+func waitZooKeeperReady(addr string, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		conn, err := net.DialTimeout("tcp", addr, time.Second)
-		if err == nil {
-			_ = conn.Close()
+		if zkServing(addr) {
 			return true
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
 	return false
+}
+
+// zkServing 发一条 srvr，响应里带 "Mode: " 说明实例已在对外服务。
+// 之前一条是 "This ZooKeeper instance is not currently serving requests"，
+// 端口 listen 但还没 serve 的窗口里客户端连上去会被 reset。
+func zkServing(addr string) bool {
+	conn, err := net.DialTimeout("tcp", addr, time.Second)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err := conn.Write([]byte("srvr")); err != nil {
+		return false
+	}
+	resp, err := io.ReadAll(io.LimitReader(conn, 4096))
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(resp), "Mode: ")
 }

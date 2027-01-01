@@ -3,8 +3,8 @@ package zookeeper_storage
 import (
 	"context"
 	"fmt"
-	go_iterator "github.com/golang-infrastructure/go-iterator"
 	"github.com/go-zookeeper/zk"
+	go_iterator "github.com/golang-infrastructure/go-iterator"
 	"github.com/storage-lock/go-storage"
 	storage_lock "github.com/storage-lock/go-storage-lock"
 	"strconv"
@@ -284,6 +284,29 @@ func (x *ZookeeperStorage) GetTime(ctx context.Context) (time.Time, error) {
 // 连接由 ConnectionManager 管理，Storage 只清空引用
 func (x *ZookeeperStorage) Close(ctx context.Context) error {
 	x.client = nil
+	return nil
+}
+
+// Health 实现 storage.HealthCheckable：对根路径做一次 Exists，验证
+// 到 ZooKeeper ensemble 的会话仍然可用。
+//
+// 这里刻意不读具体锁节点：锁节点可能整批不存在（空 namespace），
+// 把 ErrNoNode 当成不健康会让全新的部署一直被探针摘掉。
+func (x *ZookeeperStorage) Health(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if x.client == nil {
+		return fmt.Errorf("zookeeper storage not initialized (client is nil), check Init")
+	}
+	exists, _, err := x.client.Exists(x.rootPath())
+	if err != nil {
+		// zk 连接关闭、会话过期、ensemble 不可达都会落到这里。
+		return fmt.Errorf("zookeeper storage health probe failed: %w", err)
+	}
+	if !exists {
+		return fmt.Errorf("zookeeper storage root path %s does not exist", x.rootPath())
+	}
 	return nil
 }
 

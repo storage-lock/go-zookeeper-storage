@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- feat: 实现 `storage.HealthCheckable`：用 `Exists(rootPath())` 探一次会话是否真的能读写；client 为 nil、查询出错、根路径不存在都报不健康。
+- test: `health_test.go` 覆盖健康 / ctx 取消 / Close 后 / 零值四条路径（无 ZK 时按环境跳过，不误报失败）。
+- test: `TestMain` 的内置容器就绪判定从「TCP 端口可连」改成「4lw `srvr` 返回 `Mode:`」，修复了容器端口已 listen 但 ZK 还没 serve 时被 reset 的偶发失败。
+
 ## v0.1.3
 _发布日期：2026-12-30_
 
